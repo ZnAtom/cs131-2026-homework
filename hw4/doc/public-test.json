@@ -1,0 +1,8 @@
+{
+  "file": "hw4programs/crc_repair.oat",
+  "args": "",
+  "stdout": "CRC repair: Oat-v1!|74|47|734718073",
+  "stdout_has_final_newline": false,
+  "exit_code": 0,
+  "gradedtests_expected": "CRC repair: Oat-v1!|74|47|7347180730"
+}

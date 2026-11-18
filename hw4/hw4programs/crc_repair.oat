@@ -1,0 +1,81 @@
+/* CRC-8 syndrome repair of one flipped bit in a 16-bit codeword.
+ * Polynomial: x^8 + x^2 + x + 1 (0x107).
+ * All test payloads and corruption positions are deterministic.
+ */
+global labels = new string[]{"CRC repair: ", "|"};
+global seeds = new int[][]{new int[]{3,5,7}, new int[]{11,13,17}};
+global total_repairs = 0;
+
+int xor(int a, int b) {
+  return (a [|] b) - (a [&] b);
+}
+
+int remainder(int word) {
+  for (var bit = 15; bit >= 8; bit = bit - 1;) {
+    if ((word [&] (1 << bit)) != 0) {
+      word = xor(word, 263 << (bit - 8));
+    }
+  }
+  return word;
+}
+
+int[] encode(int payload, int error_bit) {
+  var shifted = payload << 8;
+  var clean = shifted [|] remainder(shifted);
+  return new int[]{xor(clean, 1 << error_bit), error_bit};
+}
+
+int[] packet(int[][] packets, int index) {
+  return packets[index];
+}
+
+int repair(int word) {
+  if (remainder(word) == 0) { return word >> 8; }
+  for (var bit = 0; bit < 16; bit = bit + 1;) {
+    var candidate = xor(word, 1 << bit);
+    if (remainder(candidate) == 0) {
+      total_repairs = total_repairs + 1;
+      return candidate >> 8;
+    }
+  }
+  return 0;
+}
+
+int fold(int[] bytes, int index, int size, int acc) {
+  if (index == size) { return acc; }
+  return fold(bytes, index + 1, size, (acc * 33 + bytes[index]) [&] 2147483647);
+}
+
+int program(int argc, string[] argv) {
+  var input = array_of_string("Oat-v1!");
+  var size = 7;
+  var packets = new int[][]{new int[]{}, new int[]{}, new int[]{},
+                           new int[]{}, new int[]{}, new int[]{}, new int[]{}};
+  var good = new bool[size];
+  var restored = new int[size];
+  var error_sum = 0;
+
+  for (var i = 0, var salt = 1; i < size; i = i + 1;) {
+    var row = (i >> 1) [&] 1;
+    var column = i - (i >> 1) * 2;
+    var error_bit = (seeds[row][column] + i + salt) [&] 15;
+    packets[i] = encode(input[i], error_bit);
+    error_sum = error_sum + packet(packets, i)[1];
+    packet(packets, i)[1] = repair(packet(packets, i)[0]);
+    restored[i] = packets[i][1];
+    good[i] = restored[i] == input[i];
+  }
+
+  var all_good = true;
+  for (var i = 0; i < size; i = i + 1;) { all_good = all_good & good[i]; }
+  print_string(labels[0]);
+  print_string(string_of_array(restored));
+  print_string(labels[1]);
+  print_int(remainder(0x1234));
+  print_string(labels[1]);
+  print_int(error_sum);
+  print_string(labels[1]);
+  print_int(fold(restored, 0, size, 0));
+  if (all_good & (total_repairs == size)) { return 0; }
+  return 1;
+}

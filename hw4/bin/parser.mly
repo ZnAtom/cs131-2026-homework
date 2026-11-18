@@ -38,13 +38,21 @@ let loc (startpos:Lexing.position) (endpos:Lexing.position) (elt:'a) : 'a node =
 %token TILDE    /* ~ */
 %token BANG     /* ! */
 %token GLOBAL   /* global */
+%token TBOOL TRUE FALSE NEW FOR
+%token NEQ LT LTE GT GTE AND OR IAND IOR SHL SHR SAR
 
 
 
+%left IOR
+%left IAND
+%left OR
+%left AND
+%left EQEQ NEQ
+%left LT LTE GT GTE
+%left SHL SHR SAR
 %left PLUS DASH
 %left STAR
-%nonassoc BANG
-%nonassoc TILDE
+%nonassoc UNARY
 %nonassoc LBRACKET
 %nonassoc LPAREN
 
@@ -83,6 +91,7 @@ arglist:
     
 ty:
   | TINT   { TInt }
+  | TBOOL  { TBool }
   | r=rtyp { TRef r } 
 
 
@@ -99,6 +108,18 @@ ty:
   | DASH   { Sub }
   | STAR   { Mul }
   | EQEQ   { Eq } 
+  | NEQ    { Neq }
+  | LT     { Lt }
+  | LTE    { Lte }
+  | GT     { Gt }
+  | GTE    { Gte }
+  | AND    { And }
+  | OR     { Or }
+  | IAND   { IAnd }
+  | IOR    { IOr }
+  | SHL    { Shl }
+  | SHR    { Shr }
+  | SAR    { Sar }
 
 %inline uop:
   | DASH  { Neg }
@@ -108,6 +129,12 @@ ty:
 gexp:
   | t=rtyp NULL  { loc $startpos $endpos @@ CNull t }
   | i=INT      { loc $startpos $endpos @@ CInt i } 
+  | DASH i=INT { loc $startpos $endpos @@ CInt (Int64.neg i) }
+  | TRUE { loc $startpos $endpos @@ CBool true }
+  | FALSE { loc $startpos $endpos @@ CBool false }
+  | s=STRING { loc $startpos $endpos @@ CStr s }
+  | NEW t=ty LBRACKET RBRACKET LBRACE es=separated_list(COMMA, gexp) RBRACE
+    { loc $startpos $endpos @@ CArr (t, es) }
 
 lhs:  
   | id=IDENT            { loc $startpos $endpos @@ Id id }
@@ -116,9 +143,18 @@ lhs:
 
 exp:
   | i=INT               { loc $startpos $endpos @@ CInt i }
+  | TRUE                { loc $startpos $endpos @@ CBool true }
+  | FALSE               { loc $startpos $endpos @@ CBool false }
+  | s=STRING            { loc $startpos $endpos @@ CStr s }
+  | NEW t=ty LBRACKET n=exp RBRACKET
+    { match t with
+      | TInt | TBool -> loc $startpos $endpos @@ NewArr (t, n)
+      | _ -> failwith "default-initialized arrays require int or bool elements" }
+  | NEW t=ty LBRACKET RBRACKET LBRACE es=separated_list(COMMA, exp) RBRACE
+    { loc $startpos $endpos @@ CArr (t, es) }
   | t=rtyp NULL           { loc $startpos $endpos @@ CNull t }
   | e1=exp b=bop e2=exp { loc $startpos $endpos @@ Bop (b, e1, e2) }
-  | u=uop e=exp         { loc $startpos $endpos @@ Uop (u, e) }
+  | u=uop e=exp %prec UNARY { loc $startpos $endpos @@ Uop (u, e) }
   | id=IDENT            { loc $startpos $endpos @@ Id id }
   | e=exp LBRACKET i=exp RBRACKET
                         { loc $startpos $endpos @@ Index (e, i) }
@@ -139,6 +175,9 @@ stmt:
   | RETURN e=exp SEMI   { loc $startpos $endpos @@ Ret(Some e) }
   | WHILE LPAREN e=exp RPAREN b=block  
                         { loc $startpos $endpos @@ While(e, b) } 
+  | FOR LPAREN ds=separated_list(COMMA, vdecl) SEMI
+      e=option(exp) SEMI s=option(stmt) RPAREN b=block
+    { loc $startpos $endpos @@ For (ds, e, s, b) }
 
 block:
   | LBRACE stmts=list(stmt) RBRACE { stmts }

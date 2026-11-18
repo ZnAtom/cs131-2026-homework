@@ -1,0 +1,40 @@
+make: Entering directory '/cleanroom'
+dune build
+./oatc --test
+Running test parse tests
+Running test easiest tests
+Running test globals tests
+Running test path tests
+Running test easy tests
+Running test medium tests
+Running test hard tests
+Running test hidden tests
+Running test Posted Public Test Case
+Running test Other Student Public Tests
+
+parse tests (15/15 points = 53/53 tests):
+  OK
+easiest tests (15/15 points = 10/10 tests):
+  OK
+globals tests (15/15 points = 7/7 tests):
+  OK
+path tests (10/10 points = 7/7 tests):
+  OK
+easy tests (10/10 points = 24/24 tests):
+  OK
+medium tests (10/10 points = 38/38 tests):
+  OK
+hard tests (10/10 points = 22/22 tests):
+  OK
+hidden tests (?/5 points):
+  Hidden
+Posted Public Test Case (?/5 points):
+  Hidden
+Other Student Public Tests (?/5 points):
+  Hidden
+---------------------------------------------------
+Passed: 161/161
+Failed: 0/161
+Score: 85.0/85 (given)
+       ?/15 (hidden)
+make: Leaving directory '/cleanroom'

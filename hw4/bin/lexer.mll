@@ -30,6 +30,11 @@
   ("null", NULL);
   ("void", TVOID);
   ("int", TINT);
+  ("bool", TBOOL);
+  ("true", TRUE);
+  ("false", FALSE);
+  ("new", NEW);
+  ("for", FOR);
   ("string", TSTRING);
   ("else", ELSE);
   ("if", IF);
@@ -48,6 +53,18 @@
   ( "*", STAR);
   ( "=", EQ);
   ( "==", EQEQ);
+  ( "!=", NEQ);
+  ( "<", LT);
+  ( "<=", LTE);
+  ( ">", GT);
+  ( ">=", GTE);
+  ( "&", AND);
+  ( "|", OR);
+  ( "[&]", IAND);
+  ( "[|]", IOR);
+  ( "<<", SHL);
+  ( ">>", SHR);
+  ( ">>>", SAR);
   ( "!", BANG);
   ( "~", TILDE);
   ( "(", LPAREN);
@@ -129,7 +146,9 @@ rule token = parse
   | newline { newline lexbuf; token lexbuf }
 
   | ';' | ',' | '{' | '}' | '+' | '-' | '*' | '=' | "==" 
-  | "!=" | '!' | '~' | '(' | ')' | '[' | ']' 
+  | "!=" | '!' | '~' | '(' | ')' | '[' | ']'
+  | '<' | "<=" | '>' | ">=" | '&' | '|' | "[&]" | "[|]"
+  | "<<" | ">>" | ">>>"
     { create_token lexbuf }
 
   | _ as c { unexpected_char lexbuf c }

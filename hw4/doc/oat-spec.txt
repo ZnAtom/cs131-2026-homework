@@ -1,0 +1,276 @@
+                              Oat v. 1 Language Specification
+
+
+
+1      Grammar
+The following grammar defines the Oat syntax. All binary operations are left associative with precedence
+levels indicated numerically. Higher precedence operators bind tighter than lower precedence ones.
+  prog      ::=                         prog
+              |   decl1 .. decli
+
+ decl      ::=                               global declarations
+             |     gdecl
+             |     fdecl
+
+ gdecl     ::=                               global variable declarations
+             |     global id = gexp;
+
+ arg       ::=                               arg
+             |     t id
+
+ args      ::=                               args
+             |     arg1 , .. , argn
+
+ fdecl     ::=                               function declaration
+             |     retty id(args) block
+
+ block     ::=                               blocks
+             |     {stmt1 .. stmtn }
+
+ t         ::=                               types
+             |     int
+             |     bool
+             |     ref
+
+
+ ref     ::=                               reference types
+           |     string
+           |     t[]
+
+ F       ::=                               function types
+           |     (t0 , .. , tn ) → retty
+
+
+
+
+                                                            1
+retty   ::=                                  return types
+          |   void
+          |   t
+
+bop     ::=                                  (left associative) binary operations
+          |   *                                 multiplication (precedence 100)
+          |   +                                 addition (precedence 90)
+          |   -                                 subtraction (precedence 90)
+          |   <<                                shift left (precedence 80)
+          |   >>                                shift right logical (precedence 80)
+          |   >>>                               shift right arithmetic (precedence 80)
+          |   <                                 less-than (precedence 70)
+          |   <=                                less-than or equal (precedence 70)
+          |   >                                 greater-than (precedence 70)
+          |   >=                                greater-than or equal (precedence 70)
+          |   ==                                equal (precedence 60)
+          |   !=                                not equal (precedence 60)
+          |   &                                 logical and (precedence 50)
+          |   |                                 logical or (precedence 40)
+          |   [&]                               bit-wise and (precedence 30)
+          |   [|]                               bit-wise or (precedence 20)
+
+uop     ::=                                  unary operations
+          |   -
+          |   !
+          |   ~
+
+gexp    ::=                                  global initializers
+          |   integer                           64-bit integer literals
+          |   string                            C-style strings
+          |   ref null
+          |   true
+          |   false
+          |   new t[]{gexp1 , .. , gexpn }
+
+lhs     ::=                                  lhs expressions
+          |   id
+          |   exp1 [exp2 ]
+
+
+
+
+                                                  2
+exp         ::=                                          expressions
+              |   id
+              |   integer                                   64-bit integer literals
+              |   string                                    C-style strings
+              |   ref null
+              |   true
+              |   false
+              |   exp1 [exp2 ]
+              |   id(exp1 , .. , expn )
+              |   new t[]{exp1 , .. , expn }                Explicitly initialized array
+              |   new int [exp1 ]                           Default-initialize int array
+              |   new bool [exp1 ]                          Default-initialize bool array
+              |   exp1 bop exp2
+              |   uop exp
+              |   (exp)
+
+vdecl       ::=                                          local declarations
+              |   var id = exp
+
+vdecls      ::=                                          decl list
+              |   vdecl1 , .. , vdecln
+
+stmt        ::=                                          statements
+              |   lhs = exp;
+              |   vdecl;
+              |   return exp;
+              |   return ;
+              |   id(exp1 , .. , expn );
+              |   if _stmt
+              |   for(vdecls; expopt ; stmtopt ) block
+              |   while(exp) block
+
+if _stmt    ::=                                          if statements
+              |   if(exp) block else_stmt
+
+else_stmt   ::=                                          else
+              |   e
+              |   else block
+              |   else if _stmt
+
+
+
+
+                                                     3
+2     Typing Rules
+` bop1 , .. , bopi : F
+
+                                                                                               typ_intOps
+                             ` +, *, -, <<, >>, >>>, [&], [|] : (int, int) → int
+                                                                                          typ_cmpOps
+                                   ` ==, !=, <, <=, >, >= : (int, int) → bool
+                                                                                     typ_boolOps
+                                         ` &, | : (bool, bool) → bool
+    ` uop : F
+
+                                                                              typ_lognot
+                                               ` ! : (bool) → bool
+                                                                             typ_bitneg
+                                                  ` ~ : (int) → int
+                                                                               typ_neg
+                                                    ` - : (int) → int
+    G;L ` exp : t
+
+                                                        x:t ∈ L
+                                                                          typ_local
+                                                       G;L ` x : t
+                                                                             typ_int
+                                                       G;L ` n : int
+                                                                             typ_string
+                                                  G;L ` s : string
+                                                                                     typ_nullStr
+                                         G;L ` string null : string
+                                                                             typ_nullArr
+                                              G;L ` t[] null : t[]
+                                                                               typ_true
+                                                   G;L ` true : bool
+                                                                    typ_false
+                                              G;L ` false : bool
+                                       G;L ` exp1 : t[] G;L ` exp2 : int
+                                                                            typ_index
+                                             G;L ` exp1 [exp2 ] : t
+                         f : (t1 , .. , ti ) → t ∈ G G;L ` exp1 : t1 ..             G;L ` expi : ti
+                                                                                                       typ_call
+                                                 G;L ` f (exp1 , .. , expi ) : t
+                                      G;L ` exp1 : t .. G;L ` expi : t
+                                                                                         typ_arrlit
+                                      G;L ` new t[]{exp1 , .. , expi } : t[]
+                                            G;L ` exp1 : int
+                                                                                   typ_arrzeroint
+                                        G;L ` new int [exp1 ] : t[]
+                                          G;L ` exp1 : int
+                                                                               typ_arrzerobool
+                                      G;L ` new bool [exp1 ] : t[]
+                            ` bop : (t1 , t2 ) → t G;L ` exp1 : t1 G;L ` exp2 : t2
+                                                                                                      typ_bop
+                                               G;L ` exp1 bop exp2 : t
+                                            ` uop : (t) → t G;L ` exp : t
+                                                                                         typ_uop
+                                                   G;L ` uop exp : t
+
+
+                                                                      4
+  G;L1 ` vdecl ⇒ L2
+
+                                     G;L ` exp : t x 6∈ L
+                                                                    typ_decl
+                                   G;L ` var x = exp ⇒ L, x : t
+
+G;L0 ` vdecls ⇒ Li
+
+                     G;L0 ` vdecl1 ⇒ L1 . . . G;Li−1 ` vdecli ⇒ Li
+                                                                               typ_vdecls
+                              G;L0 ` vdecl1 , .. , vdecli ⇒ Li
+G;L1 ;retty ` stmt ⇒ L2
+
+                                      G;L1 ` vdecl ⇒ L2
+                                                                  typ_sdecl
+                                     G;L1 ;t ` vdecl; ⇒ L2
+                                  G;L ` lhs : t G;L ` exp2 : t
+                                                                      typ_assn
+                                   G;L;t ` lhs = exp2 ; ⇒ L
+                f : (t1 , .. , ti ) → void ∈ G G;L ` exp1 : t1 .. G;L ` expi : ti
+                                                                                      typ_scall
+                                       G;L;t ` f (exp1 , .. , expi ); ⇒ L
+                       G;L ` exp : bool G;L;t ` block1 G;L;t ` block2
+                                                                                    typ_if
+                           G;L;t ` if(exp) block1 else block2 ⇒ L
+                                G;L ` exp : bool G;L;t ` block
+                                                                       typ_while
+                                 G;L;t ` while(exp) block ⇒ L
+      G;L1 ` vdecls ⇒ L2 G;L2 ` exp : bool G;L2 ;t ` stmt ⇒ L3 G;L2 ;t ` block
+                                                                                              typ_for
+                     G;L1 ;t ` for(vdecls; expopt ; stmtopt ) block ⇒ L1
+                                         G;L ` exp : t
+                                                                    typ_retT
+                                   G;L;t ` return exp; ⇒ L
+                                                                  typ_retVoid
+                                 G;L;void ` return ; ⇒ L
+G;L;t ` block
+
+                                  G;L0 ;t ` stmt1 .. stmti ⇒ Li
+                                                                     typ_block
+                                   G;L0 ;t ` {stmt1 .. stmti }
+G;L0 ;t ` stmt1 .. stmti ⇒ Li
+
+                     G;L0 ;t ` stmt1 ⇒ L1 . . . G;Li−1 ;t ` stmti ⇒ Li
+                                                                                 typ_stmts
+                                 G;L0 ;t ` stmt1 .. stmti ⇒ Li
+
+
+
+
+                                                      5
+  G0 ` decl ⇒ G1
+
+                                      x 6∈ G · ;· ` gexp : t
+                                                                               typ_vdecl
+                                  G ` global x = gexp; ⇒ G, x : t
+                                                     f 6∈ G
+                                                                                          typ_fdecl
+                       G ` t f (t1 x1 , .. , ti xi ) block ⇒ G, f : (t1 , .. , ti ) → t
+
+G0 ` decl1 .. decli ⇒ Gi
+
+                      G0 ` decl1 ⇒ G1 . . . Gi−1 ` decli ⇒ Gi
+                                                                                   typ_global_ctxt
+                                G0 ` decl1 .. decli ⇒ Gi
+G ` decl
+
+                                      G;x1 : t1 , .. , xi : ti ;t ` block
+                                                                              typ_gfun
+                                      G ` t f (t1 x1 , .. , ti xi ) block
+                                             ·;· ` gexp : t
+                                                                            typ_gvar
+                                         G ` global x = gexp;
+
+` prog
+
+                       G0 ` decl1 .. decli ⇒ G G ` decl1               ..    G ` decli
+                                                                                           typ_prog
+                                           ` decl1 .. decli
+
+
+
+
+                                                              6
+
