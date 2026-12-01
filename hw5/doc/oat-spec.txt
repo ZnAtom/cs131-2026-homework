@@ -1,0 +1,515 @@
+                               Oat v. 2 Language Specification
+
+                                             CIS341 – Steve Zdancewic
+                                                    November 28, 2024
+
+
+1      Grammar
+The following grammar defines the Oat syntax. All binary operations are left associative with precedence
+levels indicated numerically. Higher precedence operators bind tighter than lower precedence ones. Here
+id ranges over lower-case identifiers and S indicates an upper-case “struct name.” The parts of the gram-
+mar marked with M are not part of the abstract syntax, but are included for parsing purposes (e.g. paren-
+theses) or for use in explaining the typing judgments. Note that left-hand-sides (lhs) and global expressions
+(gexp) are just a subsets of expressions.
+ t       ::=                                types
+           |     int
+           |     bool
+           |     ref ?                        nullable references
+           |     ref                          non-null references
+
+ ref     ::=                                reference types
+           |     string
+           |     S                            named (mutable) record type
+           |     t[]                          arrays
+           |     (t0 , .. , tn ) -> rt        function pointer
+           |     (ref )
+
+ rt      ::=                                return types
+           |     void
+           |     t
+
+
+ prog      ::=                       prog
+             |     e
+             |     decl prog
+
+ decl      ::=                       global declarations
+             |     gdecl
+             |     fdecl
+             |     tdecl
+
+
+
+
+                                                              1
+gdecl     ::=                                     global value declarations
+            |    global id = gexp;
+
+arg       ::=                                     arg
+            |    t id
+
+args      ::=                                     args
+            |    arg1 , .. , argn
+
+fdecl     ::=                                     function declaration
+            |    rt id(args) block
+
+field     ::=                                     field declarations
+            |    tx
+
+fields    ::=                                     fields
+            |    field1 ; .. ;fieldn
+            |    fields;tn+1 xn+1 ;..;tm xm
+
+tdecl     ::=                                     struct declaration
+            |    struct S{ fields }
+
+
+exp      ::=                                        expressions
+           |    ref null                              type-annotated null value
+           |    true
+           |    false
+           |    integer                                  64-bit integer literals
+           |    string                                   C-style strings
+           |    id                                       global or local variable
+           |    new t[]{exp1 , .. , expn }               array literal value
+           |    new t[exp]                               array with default inititalizer
+           |    new t[exp1 ]{id -> exp2 }                array with explicit initializer
+           |    exp1 [exp2 ]                             array index
+           |    length (exp)                             built-in polymorphic length operation
+           |    new S{x1 =exp1 ; .. ;xn =expn }          struct initialization
+           |    exp.id                                   field projection
+           |    exp(exp1 , .. ,expn )                    function call
+           |    uop exp                                  unary operation
+           |    exp1 bop exp2                            binary operation
+           |    (exp)
+
+lhs      ::=                                        left-hand-sides for assignment
+           |    id
+           |    exp1 [exp2 ]
+           |    exp.id
+
+
+
+
+                                                         2
+gexp        ::=                                           global initializers
+              |   integer                                    64-bit integer literals
+              |   string                                     C-style strings
+              |   ref null
+              |   true
+              |   false
+              |   new t[]{gexp1 , .. , gexpn }
+              |   new S{x1 =gexp1 ; .. ;xn =gexpn }
+              |   id
+
+block       ::=                                           blocks
+              |   {stmt1 .. stmtn }
+
+vdecl       ::=                                           local variable declarations
+              |   var id = exp
+
+stmt        ::=                                           statements
+              |   lhs = exp;                                 assignment statement
+              |   vdecl;                                     variable declaration
+              |   return exp;                                return with value
+              |   return;                                    return (void)
+              |   exp(exp1 , .. ,expn );                     call a void-returning function
+              |   if _stmt                                   conditionals
+              |   for(vdecls; expopt ; stmtopt ) block
+              |   while(exp) block
+
+if _stmt    ::=                                           if statements
+              |   if(exp) block else_stmt                     standard boolean if
+              |   if?(ref id = exp) block else_stmt           possibly-null checked downcast
+
+else_stmt   ::=                                           else
+              |   e
+              |   else block
+              |   else if _stmt
+
+
+
+
+                                                      3
+bop   ::=         (left associative) binary operations
+        |   *        multiplication (precedence 100)
+        |   +        addition (precedence 90)
+        |   -        subtraction (precedence 90)
+        |   <<       shift left (precedence 80)
+        |   >>       shift right logical (precedence 80)
+        |   >>>      shift right arithmetic (precedence 80)
+        |   <        less-than (precedence 70)
+        |   <=       less-than or equal (precedence 70)
+        |   >        greater-than (precedence 70)
+        |   >=       greater-than or equal (precedence 70)
+        |   ==       equal (precedence 60)
+        |   !=       not equal (precedence 60)
+        |   &        logical and (precedence 50)
+        |   |        logical or (precedence 40)
+        |   [&]      bit-wise and (precedence 30)
+        |   [|]      bit-wise or (precedence 20)
+
+uop   ::=         unary operations
+        |   -
+        |   !
+        |   ~
+
+
+
+
+                                              4
+2     Subtyping Rules
+H ` t1 ≤ t2
+
+                                                                   sub_sub_int
+                                             H ` int ≤ int
+                                                                    sub_sub_bool
+                                          H ` bool ≤ bool
+                                          H `r ref 1 ≤ ref 2
+                                                                    sub_sub_nref
+                                          H ` ref 1 ? ≤ ref 2 ?
+                                            H `r ref 1 ≤ ref 2
+                                                                     sub_sub_ref
+                                            H ` ref 1 ≤ ref 2
+                                          H `r ref 1 ≤ ref 2
+                                                                   sub_sub_nrref
+                                          H ` ref 1 ≤ ref 2 ?
+
+    H `r ref 1 ≤ ref 2
+
+                                                                     sub_subr_string
+                                     H `r string ≤ string
+                                                                  sub_subr_array
+                                          H `r t[] ≤ t[]
+struct S1 { t1 x1 ; .. ;tn xn ;tn+1 xn+1 ;..;tm xm } ∈ H            struct S2 { t1 x1 ; .. ;tn xn } ∈ H
+                                                                                                          sub_subr_struct
+                                          H `r S1 ≤ S2
+                         H ` t10 ≤ t1 .. H ` tn0 ≤ tn H `rt rt1 ≤ rt2
+                                                                                    sub_subr_funt
+                           H `r (t1 , .. , tn ) -> rt1 ≤ (t10 , .. , tn0 ) -> rt2
+
+    H `rt rt1 ≤ rt2
+
+                                                                  sub_subret_svoid
+                                        H `rt void ≤ void
+                                           H ` t1 ≤ t2
+                                                              sub_subret_rttyp
+                                           H `rt t1 ≤ t2
+
+
+
+
+                                                              5
+3     Well-formed types
+H`t
+
+                                           wf_typokokint
+                               H ` int
+                                           wf_typokokbool
+                              H ` bool
+                               H `r ref
+                                           wf_typokokreft
+                               H ` ref
+                              H `r ref
+                                           wf_typokokreftq
+                              H ` ref ?
+
+    H `r ref
+
+                                           wf_reftokokstring
+                           H `r string
+                              H`t
+                                          wf_reftokokarray
+                             H `r t[]
+                     struct S{ fields } ∈ H
+                                                wf_reftokokstruct
+                             H `r S
+                    H ` t1 .. H ` tn H `rt rt
+                                                    wf_reftokokfunt
+                       H `r (t1 , .. , tn ) -> rt
+    H `rt rt
+
+                                           wf_rtypokvoidok
+                             H `rt void
+                               H`t
+                                          wf_rtypokrtypok
+                               H `rt t
+
+
+
+
+                                            6
+4     Typing Rules
+` bop1 , .. , bopi :t
+
+                                                                                 typ_intOps
+                           ` +, *, -, <<, >>, >>>, [&], [|]:(int, int) -> int
+                                                                        typ_cmpOps
+                                  ` <, <=, >, >=:(int, int) -> bool
+                                                                    typ_boolOps
+                                    ` &, |:(bool, bool) -> bool
+    ` uop:t
+
+                                                                 typ_lognot
+                                         ` !:(bool) -> bool
+                                                                 typ_bitneg
+                                          ` ~ :(int) -> int
+                                                                  typ_neg
+                                            ` -:(int) -> int
+    H; G; L ` exp : t
+
+                                                H ` ref
+                                                                      typ_null
+                                       H; G; L ` ref null : ref ?
+                                                                 typ_bool_true
+                                     H; G; L ` true : bool
+                                                                  typ_bool_false
+                                     H; G; L ` false : bool
+                                                                      typ_int
+                                         H; G; L ` integer : int
+                                                                      typ_string
+                                      H; G; L ` string : string
+                                                id : t ∈ L
+                                                                typ_local
+                                            H; G; L ` id : t
+                                           id 6∈ L id : t ∈ G
+                                                                typ_global
+                                            H; G; L ` id : t
+                              H`t
+                              H; G; L ` exp1 : t1 .. H; G; L ` expn : tn
+                              H ` t1 ≤ t .. H ` tn ≤ t
+                                                                                  typ_carr
+                                 H; G; L ` new t[]{exp1 , .. , expn } : t[]
+                                      H`t
+                                      H; G; L ` exp1 : int
+                                      t ∈ {int, bool, r?}
+                                                                    typ_newarray
+                                   H; G; L ` new t[exp1 ] : t[]
+                        H`t
+                        H; G; L ` exp1 : int
+                        x 6∈ L H; G; L, x : int ` exp2 : t0 H ` t0 ≤ t
+                                                                                typ_newarrayinit
+                            H; G; L ` new t[exp1 ]{x -> exp2 } : t[]
+
+
+
+                                                           7
+  H; G; L ` exp1 : t[] H; G; L ` exp2 : int
+                                                     typ_index
+            H; G; L ` exp1 [exp2 ] : t
+             H; G; L ` exp : t[]
+                                           typ_length
+        H; G; L ` length (exp) : int
+struct S{ t1 x1 ; .. ;tn xn } ∈ H
+H; G; L ` exp1 : t10 .. H; G; L ` expn : tn0
+H ` t10 ≤ t1 .. H ` tn0 ≤ tn
+fields may be permuted under new
+                                                    typ_structex
+  H; G; L ` new S{x1 =exp1 ; .. ;xn =expn } : S
+      H; G; L ` exp : S
+      struct S{ fields } ∈ H t x ∈ fields
+                                                  typ_field
+              H; G; L ` exp.x : t
+  H; G; L ` exp : (t1 , .. , tn ) -> t
+  H; G; L ` exp1 : t10 .. H; G; L ` expn : tn0
+  H ` t10 ≤ t1 .. H ` tn0 ≤ tn
+                                                      typ_call
+         H; G; L ` exp(exp1 , .. ,expn ) : t
+    ` bop:(t1 , t2 ) -> t
+    H; G; L ` exp1 : t1 H; G; L ` exp2 : t2
+                                                     typ_bop
+            H; G; L ` exp1 bop exp2 : t
+     H; G; L ` exp1 : t1 H; G; L ` exp2 : t2
+     H ` t1 ≤ t2 H ` t2 ≤ t1
+                                                     typ_eq
+           H; G; L ` exp1 == exp2 : bool
+    H; G; L ` exp1 : t1 H; G; L ` exp2 : t2
+    H ` t1 ≤ t2 H ` t2 ≤ t1
+                                                    typ_neq
+          H; G; L ` exp1 != exp2 : bool
+        ` uop:(t) -> t H; G; L ` exp : t
+                                                  typ_uop
+              H; G; L ` uop exp : t
+
+
+
+
+                               8
+  H;G;L1 ` vdecl ⇒ L2
+
+                                  H; G; L ` exp : t x 6∈ L
+                                                                  typ_decl
+                                H;G;L ` var x = exp ⇒ L, x : t
+
+H;G;L0 ` vdecls ⇒ Li
+
+                 H;G;L0 ` vdecl1 ⇒ L1 . . . H;G;Ln−1 ` vdecli ⇒ Ln
+                                                                                  typ_vdecls
+                          H;G;L0 ` vdecl1 , .. ,vdecln ⇒ Ln
+H; G; L1 ; rt ` stmt ⇒ L2 ; returns
+
+                                  lhs not a global function id
+                                  H; G; L ` lhs : t
+                                  H; G; L ` exp : t0
+                                  H ` t0 ≤ t
+                                                                   typ_assn
+                               H; G; L; rt ` lhs = exp; ⇒ L; ⊥
+                                 H;G;L1 ` vdecl ⇒ L2
+                                                               typ_stmtdecl
+                             H; G; L1 ; rt ` vdecl; ⇒ L2 ; ⊥
+                       H; G; L ` exp : (t1 , .. , tn ) -> void
+                       H; G; L ` exp1 : t10 .. H; G; L ` expn : tn0
+                       H ` t10 ≤ t1 .. H ` tn0 ≤ tn
+                                                                           typ_scall
+                        H; G; L; rt ` exp(exp1 , .. ,expn ); ⇒ L; ⊥
+                                      H; G; L ` exp : bool
+                                      H;G;L;rt ` block1 ;r1
+                                      H;G;L;rt ` block2 ;r2
+                                                                                  typ_if
+                      H; G; L; rt ` if(exp) block1 else block2 ⇒ L; r1 ∧ r2
+                     H; G; L ` exp : ref 0 ?
+                     H ` ref 0 ≤ ref
+                     H;G;L, x : ref ;rt ` block1 ;r1 H;G;L;rt ` block2 ;r2
+                                                                                     typ_ifq
+                 H; G; L; rt ` if?(ref x = exp) block1 else block2 ⇒ L; r1 ∧ r2
+                                    H; G; L ` exp : bool
+                                    H;G;L;rt ` block;r
+                                                                      typ_while
+                          H; G; L; rt ` while(exp) block ⇒ L; ⊥
+                                  H;G;L1 ` vdecls ⇒ L2
+                                  H; G; L2 ` exp : bool
+                                  H; G; L2 ; rt ` stmt ⇒ L3 ; ⊥
+                                  H;G;L2 ;rt ` block;r
+                                                                                   typ_for
+                  H; G; L1 ; rt ` for(vdecls; expopt ; stmtopt ) block ⇒ L1 ; ⊥
+                              H; G; L ` exp : t0 H ` t0 ≤ t
+                                                                    typ_retT
+                              H; G; L; t ` return exp; ⇒ L; >
+                                                                  typ_retVoid
+                            H; G; L; void ` return; ⇒ L; >
+
+
+
+
+                                                     9
+  H;G;L;rt ` block;returns
+
+                            H;G;L0 ;rt `ss stmt1 .. stmtn ⇒ Ln ;r
+                                                                              typ_block
+                             H;G;L0 ;rt ` {stmt1 .. stmtn } ;r
+H;G;L0 ;rt `ss stmt1 .. stmtn ⇒ Ln ;returns
+
+                         H; G; L0 ; rt ` stmt1 ⇒ L1 ; ⊥
+                         ...
+                         H; G; Ln−2 ; rt ` stmtn−1 ⇒ Ln−1 ; ⊥
+                         H; G; Ln−1 ; rt ` stmtn ⇒ Ln ; r
+                                                                                  typ_stmts
+                       H;G;L0 ;rt `ss stmt1 .. stmtn−1 stmtn ⇒ Ln ;r
+
+H;G `s tdecl
+
+                           H ` t1 .. H ` ti x1 .. xi distinct
+                                                                            typ_tdeclok
+                           H;G `s struct S{ t1 x1 ; .. ;ti xi }
+H;G ` f fdecl
+
+                   H;G;x1 : t1 , .. , xi : ti ;rt ` block;> x1 .. xi distinct
+                                                                                       typ_fdeclok
+                           H;G ` f rt f (t1 x1 , .. , ti xi ) block
+
+H;G ` prog
+
+                                                           typ_dempty
+                                            H;G ` e
+                                         H;G ` prog
+                                                                typ_dgdecl
+                                       H;G ` gdecl prog
+                                 H;G ` f fdecl H;G ` prog
+                                                                        typ_dfdecl
+                                     H;G ` fdecl prog
+                                 H;G `s tdecl H;G ` prog
+                                                                        typ_dtdecl
+                                     H;G ` tdecl prog
+
+H;G1 ` g prog ⇒ G2
+
+                                                               typ_gempty
+                                        H;G ` g e ⇒ G
+                                   H;G1 ` g prog ⇒ G2
+                                                                     typ_gtdecl
+                                  H;G1 ` g tdecl prog ⇒ G2
+                           H; G1 ; · ` gexp : t
+                           x 6∈ G1 H;G1 , x : t ` g prog ⇒ G2
+                                                                             typ_ggdecl
+                          H;G1 ` g global x = gexp; prog ⇒ G2
+                                    H;G1 ` g prog ⇒ G2
+                                                                     typ_gfdecl
+                                   H;G1 ` g fdecl prog ⇒ G2
+
+H ` fdecl ⇒ id:t
+
+                                H `rt rt H ` t1 .. H ` tn
+                                                                                       typ_ftyp
+                     H ` rt f (t1 x1 , .. , tn xn ) block ⇒ f :(t1 , .. , tn ) -> rt
+
+
+                                                          10
+H;G1 ` f prog ⇒ G2
+
+                                                         typ_fempty
+                                     H;G ` f e ⇒ G
+                                 H;G1 ` f prog ⇒ G2
+                                                             typ_ftdecl
+                                H;G1 ` f tdecl prog ⇒ G2
+                                 H;G1 ` f prog ⇒ G2
+                                                             typ_fgdecl
+                               H;G1 ` f gdecl prog ⇒ G2
+                            H ` fdecl ⇒ f :t
+                            f 6∈ G1 H;G1 , f : t ` f prog ⇒ G2
+                                                                 typ_ffdecl
+                                 H;G1 ` f fdecl prog ⇒ G2
+
+H1 `s prog ⇒ H2
+
+                                                        typ_sempty
+                                      H `s e ⇒ H
+                     S 6∈ H1 H1 , struct S{ fields } `s prog ⇒ H2
+                                                                          typ_stdecl
+                          H1 `s struct S{ fields } prog ⇒ H2
+                                   H1 `s prog ⇒ H2
+                                                            typ_sgdecl
+                                 H1 `s gdecl prog ⇒ H2
+                                   H1 `s prog ⇒ H2
+                                                            typ_sfdecl
+                                 H1 `s fdecl prog ⇒ H2
+
+` prog
+
+          · `s prog ⇒ H   H;G0 ` f prog ⇒ G1 H;G1 ` g prog ⇒ G2          H;G2 ` prog
+                                                                                       typ_prog
+                                          ` prog
+
+ Notes:
+
+ • The context G0 mentioned in the rule for typechecking a complete, top-level program is the “initial
+   context” which should contain bindings for all of the OAT built-in functions.
+ • The type system processes the program in several passes: (1) collect up all the structure type defi-
+   nitions and make sure their names don’t clash using the `s rules, (2) add all the function identifiers
+   and their types to the global context using the ` f rules, again ensuring no name clashes, (3) type-
+   check the global value declarations and add them to the context using the ` g rules, and (4) process
+   all the declarations one more time to examine all the struct fields to make sure their types are well
+   formed and to typecheck the function bodies.
+   The rules therefore allow the types of structs to be mutually recursive, and for global values to
+   mention function pointers as constants.
+
+ • We use ⊥ to indicate that a statement might not return, and > to indicate that a statement definitely
+   returns. When typechecking the list of statements that make up a block, only the last statement is
+   allowed to definitely return (all the others must possibly not return). Note that typ_fdeclok requires
+   that the block making up a function body definitely return.
+
+
+
+
+                                                   11
+
