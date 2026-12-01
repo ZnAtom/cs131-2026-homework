@@ -15,9 +15,22 @@
 - [作业要求源文件](https://faculty.sist.shanghaitech.edu.cn/cs131/_sources/hw5/doc/hw5-oatv2.rst.txt)
 - [Oat v2 规范 PDF](https://faculty.sist.shanghaitech.edu.cn/cs131/_downloads/2d4da6e5ee94d1772b17c0efe2b26f0b/oat.pdf)
 
-## 起始代码状态
+## 起始代码
 
-官方页面的 Getting Started 写明：起始代码需要从 Blackboard 下载。公开作业页面没有提供代码压缩包链接，因此当前目录仅包含要求和规范，尚未导入起始代码。取得本课程的 HW5 起始代码后，应将其解压到本目录，并保留 `doc/` 下的课程材料。
+已从用户提供的 `../hw5.zip` 导入官方起始代码，共 419 个文件，其中 `hw5programs/` 包含 146 个 Oat 示例和测试程序。导入后逐文件核对了压缩包内容。
+
+压缩包自带的 README 保存为 [README-upstream.md](README-upstream.md)，其中包含构建、测试和编译器命令说明。本文件作为课程材料索引，`doc/` 中保留之前下载的要求和规范。
+
+原始压缩包 SHA-256：`4fefbb78db88d1b9889ecc2d77e7ff992fac7ab19b8a0bd9c7c3fbd5b373a277`。
+
+配置好课程工具链后，在本目录运行：
+
+```sh
+make
+make test
+```
+
+当前代码是待完成的官方框架，类型检查和前端中的作业任务仍需实现。
 
 ## 主要要求
 
