@@ -307,16 +307,25 @@ let rec typecheck_exp (c : Tctxt.t) (e : Ast.exp node) : Ast.ty =
    - You will probably find it convenient to add a helper function that implements the
      block typecheck rules.
 *)
-let rec typecheck_stmt (tc : Tctxt.t) (s:Ast.stmt node) (to_ret:ret_ty) : Tctxt.t * bool =
+let rec typecheck_stmt_with_funs (funs : id list option) (tc : Tctxt.t) (s:Ast.stmt node) (to_ret:ret_ty) : Tctxt.t * bool =
   match s.elt with
   | Assn (lhs, rhs) ->
       let t = typecheck_exp tc lhs in
       (match lhs.elt with
        | Id x ->
-           (match Tctxt.lookup_local_option x tc, Tctxt.lookup_global_option x tc with
-            | None, Some (TRef (RFun _)) ->
-                type_error lhs "cannot assign to a global function"
-            | _ -> ())
+           (match Tctxt.lookup_local_option x tc with
+            | Some _ -> ()
+            | None ->
+                let is_global_fun =
+                  match funs with
+                  | Some fn_ids -> List.mem x fn_ids
+                  | None ->
+                      (match Tctxt.lookup_global_option x tc with
+                       | Some (TRef (RFun _)) -> true
+                       | _ -> false)
+                in
+                if is_global_fun then
+                  type_error lhs "cannot assign to a global function")
        | Index _ | Proj _ -> ()
        | _ -> type_error lhs "invalid assignment target");
       if not (subtype tc (typecheck_exp tc rhs) t) then
@@ -358,24 +367,25 @@ let rec typecheck_stmt (tc : Tctxt.t) (s:Ast.stmt node) (to_ret:ret_ty) : Tctxt.
   | If (e, b1, b2) ->
       if not (subtype tc (typecheck_exp tc e) TBool) then
         type_error e "if condition must be bool";
-      let (_, r1) = typecheck_block tc b1 to_ret in
-      let (_, r2) = typecheck_block tc b2 to_ret in
+      let (_, r1) = typecheck_block_with_funs funs tc b1 to_ret in
+      let (_, r2) = typecheck_block_with_funs funs tc b2 to_ret in
       (tc, r1 && r2)
 
   | Cast (r, x, e, b1, b2) ->
+      typecheck_rty s tc r;
       (match typecheck_exp tc e with
        | TNullRef r0 ->
            if not (subtype_ref tc r0 r) then
              type_error e "incompatible if? cast";
-           let (_, r1) = typecheck_block (Tctxt.add_local tc x (TRef r)) b1 to_ret in
-           let (_, r2) = typecheck_block tc b2 to_ret in
+           let (_, r1) = typecheck_block_with_funs funs (Tctxt.add_local tc x (TRef r)) b1 to_ret in
+           let (_, r2) = typecheck_block_with_funs funs tc b2 to_ret in
            (tc, r1 && r2)
        | _ -> type_error e "if? expects a possibly-null reference")
 
   | While (e, b) ->
       if not (subtype tc (typecheck_exp tc e) TBool) then
         type_error e "while condition must be bool";
-      let _ = typecheck_block tc b to_ret in
+      let _ = typecheck_block_with_funs funs tc b to_ret in
       (tc, false)
 
   | For (vdecls, eopt, sopt, body) ->
@@ -393,20 +403,26 @@ let rec typecheck_stmt (tc : Tctxt.t) (s:Ast.stmt node) (to_ret:ret_ty) : Tctxt.
        | None -> ());
       (match sopt with
        | Some st ->
-           let (_, r) = typecheck_stmt tc' st to_ret in
+           let (_, r) = typecheck_stmt_with_funs funs tc' st to_ret in
            if r then type_error st "loop step must not return"
        | None -> ());
-      let _ = typecheck_block tc' body to_ret in
+      let _ = typecheck_block_with_funs funs tc' body to_ret in
       (tc, false)
 
-and typecheck_block (tc : Tctxt.t) (b : Ast.block) (to_ret : ret_ty) : Tctxt.t * bool =
+and typecheck_block_with_funs (funs : id list option) (tc : Tctxt.t) (b : Ast.block) (to_ret : ret_ty) : Tctxt.t * bool =
   match b with
   | [] -> (tc, false)
-  | [s] -> typecheck_stmt tc s to_ret
+  | [s] -> typecheck_stmt_with_funs funs tc s to_ret
   | s :: rest ->
-      let (tc', r) = typecheck_stmt tc s to_ret in
+      let (tc', r) = typecheck_stmt_with_funs funs tc s to_ret in
       if r then type_error s "unreachable code after return";
-      typecheck_block tc' rest to_ret
+      typecheck_block_with_funs funs tc' rest to_ret
+
+let typecheck_stmt (tc : Tctxt.t) (s:Ast.stmt node) (to_ret:ret_ty) : Tctxt.t * bool =
+  typecheck_stmt_with_funs None tc s to_ret
+
+let typecheck_block (tc : Tctxt.t) (b : Ast.block) (to_ret : ret_ty) : Tctxt.t * bool =
+  typecheck_block_with_funs None tc b to_ret
 
 (* struct type declarations ------------------------------------------------- *)
 (* Here is an example of how to implement the TYP_TDECLOK rule, which is 
@@ -432,7 +448,7 @@ let typecheck_tdecl (tc : Tctxt.t) (id : id) (fs : field list)  (l : 'a Ast.node
     - typechecks the body of the function (passing in the expected return type
     - checks that the function actually returns
 *)
-let typecheck_fdecl (tc : Tctxt.t) (f : Ast.fdecl) (l : 'a Ast.node) : unit =
+let typecheck_fdecl_with_funs (funs : id list option) (tc : Tctxt.t) (f : Ast.fdecl) (l : 'a Ast.node) : unit =
   typecheck_rt l tc f.frtyp;
   let locals = List.fold_left (fun c (t, x) ->
       typecheck_ty l tc t;
@@ -441,9 +457,12 @@ let typecheck_fdecl (tc : Tctxt.t) (f : Ast.fdecl) (l : 'a Ast.node) : unit =
       Tctxt.add_local c x t
     ) { tc with locals = [] } f.args
   in
-  let (_, returns) = typecheck_block locals f.body f.frtyp in
+  let (_, returns) = typecheck_block_with_funs funs locals f.body f.frtyp in
   if not returns then
     type_error l ("function " ^ f.fname ^ " may not return")
+
+let typecheck_fdecl (tc : Tctxt.t) (f : Ast.fdecl) (l : 'a Ast.node) : unit =
+  typecheck_fdecl_with_funs None tc f l
 
 (* creating the typchecking context ----------------------------------------- *)
 
@@ -515,8 +534,12 @@ let typecheck_program (p:Ast.prog) : unit =
   let sc = create_struct_ctxt p in
   let fc = create_function_ctxt sc p in
   let tc = create_global_ctxt fc p in
+  let fun_ids =
+    List.map fst builtins
+    @ List.filter_map (function Gfdecl { elt = f } -> Some f.fname | _ -> None) p
+  in
   List.iter (fun p ->
     match p with
-    | Gfdecl ({elt=f} as l) -> typecheck_fdecl tc f l
+    | Gfdecl ({elt=f} as l) -> typecheck_fdecl_with_funs (Some fun_ids) tc f l
     | Gtdecl ({elt=(id, fs)} as l) -> typecheck_tdecl tc id fs l
     | _ -> ()) p

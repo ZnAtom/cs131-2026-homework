@@ -196,7 +196,14 @@ let oat_alloc_array ct (t:Ast.ty) (size:Ll.operand) : Ll.ty * operand * stream =
    - make sure to calculate the correct amount of space to allocate!
 *)
 let oat_alloc_struct (ct:TypeCtxt.t) (id:Ast.id) : Ll.ty * operand * stream =
-  failwith "TODO: oat_alloc_struct"
+  let fields = TypeCtxt.lookup id ct in
+  let size = List.fold_left (fun acc f -> Int64.add acc (size_oat_ty f.ftyp)) 0L fields in
+  let raw_id, ans_id = gensym "raw_struct", gensym "struct" in
+  let ans_ty = cmp_ty ct (TRef (RStruct id)) in
+  let raw_ty = Ptr I64 in
+  ans_ty, Id ans_id, lift
+    [ raw_id, Call (raw_ty, Gid "oat_malloc", [I64, Const size])
+    ; ans_id, Bitcast (raw_ty, Id raw_id, ans_ty) ]
 
 
 let str_arr_ty s = Array(1 + String.length s, I8)
@@ -287,7 +294,12 @@ let rec cmp_exp (tc : TypeCtxt.t) (c:Ctxt.t) (exp:Ast.exp node) : Ll.ty * Ll.ope
        of the array struct representation.
   *)
   | Ast.Length e ->
-    failwith "todo:implement Ast.Length case"
+    let arr_ty, arr_op, arr_code = cmp_exp tc c e in
+    let ptr_id, len_id = gensym "len_ptr", gensym "len" in
+    I64, Id len_id,
+    arr_code >@ lift
+      [ ptr_id, Gep (arr_ty, arr_op, [Const 0L; Const 0L])
+      ; len_id, Load (Ptr I64, Id ptr_id) ]
 
   | Ast.Index (e, i) ->
     let ans_ty, ptr_op, code = cmp_exp_lhs tc c exp in
@@ -326,10 +338,36 @@ let rec cmp_exp (tc : TypeCtxt.t) (c:Ctxt.t) (exp:Ast.exp node) : Ll.ty * Ll.ope
      you could write the loop using abstract syntax and then call cmp_stmt to
      compile that into LL code...
   *)
-  | Ast.NewArrInit (elt_ty, e1, id, e2) ->    
+  | Ast.NewArrInit (elt_ty, e1, id, e2) ->
     let _, size_op, size_code = cmp_exp tc c e1 in
     let arr_ty, arr_op, alloc_code = oat_alloc_array tc elt_ty size_op in
-    arr_ty, arr_op, size_code >@ alloc_code
+    let ll_elt_ty = cmp_ty tc elt_ty in
+    let idx_ptr = gensym id in
+    let c' = Ctxt.add c id (Ptr I64, Id idx_ptr) in
+    let e2_op, e2_code = cmp_exp_as tc c' e2 ll_elt_ty in
+    let lcond, lbody, lpost = gensym "cond", gensym "body", gensym "post" in
+    let cur_i, cmp_id, elt_ptr, next_i =
+      gensym "i", gensym "cmp", gensym "elt_ptr", gensym "next_i"
+    in
+    let loop_code =
+      []
+      >:: E (idx_ptr, Alloca I64)
+      >:: I (gensym "store", Store (I64, Const 0L, Id idx_ptr))
+      >:: T (Br lcond)
+      >:: L lcond
+      >:: I (cur_i, Load (Ptr I64, Id idx_ptr))
+      >:: I (cmp_id, Icmp (Ll.Slt, I64, Id cur_i, size_op))
+      >:: T (Cbr (Id cmp_id, lbody, lpost))
+      >:: L lbody
+      >@ e2_code
+      >:: I (elt_ptr, Gep (arr_ty, arr_op, [Const 0L; Const 1L; Id cur_i]))
+      >:: I (gensym "store", Store (ll_elt_ty, e2_op, Id elt_ptr))
+      >:: I (next_i, Binop (Ll.Add, I64, Id cur_i, Const 1L))
+      >:: I (gensym "store", Store (I64, Id next_i, Id idx_ptr))
+      >:: T (Br lcond)
+      >:: L lpost
+    in
+    arr_ty, arr_op, size_code >@ alloc_code >@ loop_code
 
    (* STRUCT TASK: complete this code that compiles struct expressions.
       For each field component of the struct
@@ -338,7 +376,18 @@ let rec cmp_exp (tc : TypeCtxt.t) (c:Ctxt.t) (exp:Ast.exp node) : Ll.ty * Ll.ope
        - store the resulting value into the structure
    *)
   | Ast.CStruct (id, l) ->
-    failwith "TODO: Ast.CStruct"
+    let struct_ty, struct_op, alloc_code = oat_alloc_struct tc id in
+    let add_field s (fname, fexp) =
+      let ftyp, fidx = TypeCtxt.lookup_field_name id fname tc in
+      let ll_ftyp = cmp_ty tc ftyp in
+      let f_op, f_code = cmp_exp_as tc c fexp ll_ftyp in
+      let ptr_id = gensym "field_ptr" in
+      s >@ f_code >@ lift
+        [ ptr_id, Gep (struct_ty, struct_op, [Const 0L; Const fidx])
+        ; gensym "store", Store (ll_ftyp, f_op, Id ptr_id) ]
+    in
+    let init_code = List.fold_left add_field [] l in
+    struct_ty, struct_op, alloc_code >@ init_code
 
   | Ast.Proj (e, id) ->
     let ans_ty, ptr_op, code = cmp_exp_lhs tc c exp in
@@ -363,7 +412,16 @@ and cmp_exp_lhs (tc : TypeCtxt.t) (c:Ctxt.t) (e:exp node) : Ll.ty * Ll.operand *
      You will find the TypeCtxt.lookup_field_name function helpful.
   *)
   | Ast.Proj (e, i) ->
-    failwith "todo: Ast.Proj case of cmp_exp_lhs"
+    let struct_ty, struct_op, struct_code = cmp_exp tc c e in
+    let st_id = match struct_ty with
+      | Ptr (Namedt id) -> id
+      | _ -> failwith "Proj: projected from non-struct"
+    in
+    let ftyp, fidx = TypeCtxt.lookup_field_name st_id i tc in
+    let ans_ty = cmp_ty tc ftyp in
+    let ptr_id = gensym "proj_ptr" in
+    ans_ty, Id ptr_id,
+    struct_code >:: I (ptr_id, Gep (struct_ty, struct_op, [Const 0L; Const fidx]))
 
 
   (* ARRAY TASK: Modify this index code to call 'oat_assert_array_length' before doing the 
@@ -381,7 +439,9 @@ and cmp_exp_lhs (tc : TypeCtxt.t) (c:Ctxt.t) (e:exp node) : Ll.ty * Ll.operand *
     let ptr_id, tmp_id, call_id = gensym "index_ptr", gensym "tmp", gensym "call" in
     ans_ty, (Id ptr_id),
     arr_code >@ ind_code >@ lift
-      [ptr_id, Gep(arr_ty, arr_op, [i64_op_of_int 0; i64_op_of_int 1; ind_op]) ]
+      [ tmp_id, Bitcast (arr_ty, arr_op, Ptr I64)
+      ; call_id, Call (Void, Gid "oat_assert_array_length", [Ptr I64, Id tmp_id; I64, ind_op])
+      ; ptr_id, Gep(arr_ty, arr_op, [i64_op_of_int 0; i64_op_of_int 1; ind_op]) ]
 
    
 
@@ -454,7 +514,27 @@ and cmp_stmt (tc : TypeCtxt.t) (c:Ctxt.t) (rt:Ll.ty) (stmt:Ast.stmt node) : Ctxt
          merge label after either block
   *)
   | Ast.Cast (typ, id, exp, notnull, null) ->
-    failwith "todo: implement Ast.Cast case"
+    let ll_target_ty = cmp_ty tc (TRef typ) in
+    let exp_op, exp_code = cmp_exp_as tc c exp ll_target_ty in
+    let cmp_id, var_id = gensym "null_cmp", gensym id in
+    let c' = Ctxt.add c id (Ptr ll_target_ty, Id var_id) in
+    let _, notnull_code = cmp_block tc c' rt notnull in
+    let _, null_code = cmp_block tc c rt null in
+    let lnotnull, lnull, lmerge =
+      gensym "notnull", gensym "null", gensym "merge"
+    in
+    c, exp_code
+       >:: E (var_id, Alloca ll_target_ty)
+       >:: I (cmp_id, Icmp (Ll.Eq, ll_target_ty, exp_op, Null))
+       >:: T (Cbr (Id cmp_id, lnull, lnotnull))
+       >:: L lnotnull
+       >:: I (gensym "store", Store (ll_target_ty, exp_op, Id var_id))
+       >@ notnull_code
+       >:: T (Br lmerge)
+       >:: L lnull
+       >@ null_code
+       >:: T (Br lmerge)
+       >:: L lmerge
 
   | Ast.While (guard, body) ->
      let guard_ty, guard_op, guard_code = cmp_exp tc c guard in
@@ -603,13 +683,13 @@ let rec cmp_gexp c (tc : TypeCtxt.t) (e:Ast.exp node) : Ll.gdecl * (Ll.gid * Ll.
     (Ptr I8, cast), [gid, (ll_ty, GString s)]
 
   | CArr (u, cs) ->
+    let ll_u = cmp_ty tc u in 
     let elts, gs = List.fold_right
         (fun cst (elts, gs) ->
-           let gd, gs' = cmp_gexp c tc cst in
+           let gd, gs' = cmp_gexp_as c tc cst ll_u in
            gd::elts, gs' @ gs) cs ([], [])
     in
     let len = List.length cs in
-    let ll_u = cmp_ty tc u in 
     let gid = gensym "global_arr" in
     let arr_t = Struct [ I64; Array(len, ll_u) ] in
     let arr_i = GStruct [ I64, GInt (Int64.of_int len); Array(len, ll_u), GArray elts ] in
@@ -619,9 +699,26 @@ let rec cmp_gexp c (tc : TypeCtxt.t) (e:Ast.exp node) : Ll.gdecl * (Ll.gid * Ll.
 
   (* STRUCT TASK: Complete this code that generates the global initializers for a struct value. *)  
   | CStruct (id, cs) ->
-    failwith "todo: Cstruct case of cmp_gexp"
+    let fs = TypeCtxt.lookup id tc in
+    let elts, gs = List.fold_right
+        (fun f (elts, gs) ->
+           let fexp = List.assoc f.fieldName cs in
+           let gd, gs' = cmp_gexp_as c tc fexp (cmp_ty tc f.ftyp) in
+           gd::elts, gs' @ gs) fs ([], [])
+    in
+    let gid = gensym "global_struct" in
+    let st_t = Namedt id in
+    (Ptr st_t, GGid gid), (gid, (st_t, GStruct elts)) :: gs
 
   | _ -> failwith "bad global initializer"
+
+and cmp_gexp_as c (tc : TypeCtxt.t) (e:Ast.exp node) (target_ty:Ll.ty) : Ll.gdecl * (Ll.gid * Ll.gdecl) list =
+  let (from_ty, gi), gs = cmp_gexp c tc e in
+  if from_ty = target_ty then (from_ty, gi), gs
+  else
+    match gi with
+    | GNull -> (target_ty, GNull), gs
+    | _ -> (target_ty, GBitcast (from_ty, gi, target_ty)), gs
 
 (* Oat internals function context ------------------------------------------- *)
 let internals =

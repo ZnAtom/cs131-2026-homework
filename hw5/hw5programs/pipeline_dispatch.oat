@@ -1,0 +1,149 @@
+struct Packet {
+  int id;
+  int payload
+}
+
+struct TaggedPacket {
+  int id;
+  int payload;
+  string label;
+  int priority
+}
+
+struct PacketNode {
+  TaggedPacket pkt;
+  PacketNode? next
+}
+
+struct PipelineStage {
+  string name;
+  (Packet) -> int inspect;
+  (TaggedPacket) -> Packet? transform
+}
+
+int inspect_sum(Packet p) {
+  return p.id + p.payload;
+}
+
+int inspect_weighted(Packet p) {
+  return p.payload * 2 - p.id;
+}
+
+TaggedPacket bump_and_tag(Packet p) {
+  return new TaggedPacket {
+    label = "bumped";
+    priority = 9;
+    payload = p.payload + 10;
+    id = p.id
+  };
+}
+
+TaggedPacket? keep_odd_payload(Packet p) {
+  if ((p.payload [&] 1) == 0) {
+    return TaggedPacket null;
+  }
+  return new TaggedPacket {
+    priority = 2;
+    id = p.id + 100;
+    label = "odd";
+    payload = p.payload * 3
+  };
+}
+
+global default_stage = new PipelineStage {
+  transform = bump_and_tag;
+  inspect = inspect_sum;
+  name = "boost"
+};
+
+global fallback_stage = new PipelineStage {
+  name = "odd-only";
+  transform = keep_odd_payload;
+  inspect = inspect_weighted
+};
+
+global active_hook = inspect_sum;
+
+PacketNode? prepend(PacketNode? head, TaggedPacket p) {
+  return new PacketNode { next = head; pkt = p };
+}
+
+int run_pipeline(PipelineStage[] stages, PacketNode? head) {
+  var cur = head;
+  var running = true;
+  var total = 0;
+  while (running) {
+    if? (PacketNode node = cur) {
+      for (var s = 0; s < length(stages); s = s + 1;) {
+        var res = stages[s].transform(node.pkt);
+        if? (Packet out = res) {
+          out.payload = out.payload + s;
+          total = total + stages[s].inspect(out);
+          if (s == 0) {
+            out = new Packet { payload = 1; id = 1 };
+            total = total + out.payload;
+          }
+        } else {
+          total = total + 1;
+        }
+      }
+      cur = node.next;
+    } else {
+      running = false;
+    }
+  }
+  return total;
+}
+
+int program(int argc, string[] argv) {
+  var buckets = new PacketNode?[3];
+  if (buckets[0] == PacketNode null & buckets[2] == PacketNode null) {
+    print_string("null_ok:");
+  }
+
+  var extra = 0;
+  for (var i = 1; i < length(argv); i = i + 1;) {
+    extra = extra + length_of_string(argv[i]);
+  }
+
+  var mk = new TaggedPacket[4]{ i ->
+    new TaggedPacket {
+      priority = i + 1;
+      label = string_of_int(i);
+      id = i;
+      payload = i + extra
+    }
+  };
+
+  for (var i = 0; i < length(mk); i = i + 1;) {
+    var b = i [&] 1;
+    buckets[b] = prepend(buckets[b], mk[i]);
+  }
+
+  var grid = new int[][3]{ r -> new int[2]{ c -> r * 10 + c } };
+  var gval = 0;
+  if (length(grid) == 3 & length(grid[1]) == 2) {
+    gval = grid[2][1];
+  }
+
+  var h1 = active_hook(mk[0]);
+  active_hook = inspect_weighted;
+  var h2 = active_hook(mk[1]);
+
+  var stages = new PipelineStage[] { default_stage, fallback_stage };
+  var psum = 0;
+  for (var b = 0; b < length(buckets); b = b + 1;) {
+    psum = psum + run_pipeline(stages, buckets[b]);
+  }
+
+  var final = gval + h1 + h2 - psum;
+  print_int(gval);
+  print_string(":");
+  print_int(h1);
+  print_string(":");
+  print_int(h2);
+  print_string(":");
+  print_int(psum);
+  print_string(":");
+  return final;
+}
