@@ -1,0 +1,53 @@
+/* Global aliases copy values into separate slots; referenced objects remain shared.
+   Arguments: none. Stdout: 7:7:3:7:42:42:9:9:2:2:ok
+   Exit code: 0. */
+struct Box { int value }
+
+global first = add;
+global second = first;
+global third = second;
+global callbacks = new ((int, int) -> int)[]{second, third};
+global scalar = 42;
+global scalar_copy = scalar;
+global scalar_chain = scalar_copy;
+global box = new Box { value = scalar_copy };
+global box_copy = box;
+global boxes = new Box[]{box_copy};
+global numbers = new int[]{scalar, scalar_chain};
+global numbers_copy = numbers;
+global message = "ok";
+global message_copy = message;
+
+/* Functions may be declared after the globals referring to them. */
+int add(int a, int b) { return a + b; }
+int sub(int a, int b) { return a - b; }
+
+int program(int argc, string[] argv) {
+  print_int(third(3, 4));
+  print_string(":");
+  first = sub;
+  print_int(second(3, 4));
+  print_string(":");
+  second = sub;
+  print_int(second(5, 2));
+  print_string(":");
+  print_int(callbacks[0](3, 4));
+  print_string(":");
+  scalar = 1;
+  print_int(scalar_chain);
+  print_string(":");
+  print_int(box_copy.value);
+  print_string(":");
+  box_copy.value = 9;
+  print_int(box.value);
+  print_string(":");
+  print_int(boxes[0].value);
+  print_string(":");
+  numbers_copy[0] = 2;
+  print_int(numbers[0]);
+  print_string(":");
+  print_int(length(numbers_copy));
+  print_string(":");
+  print_string(message_copy);
+  return 0;
+}

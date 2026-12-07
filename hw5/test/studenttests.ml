@@ -85,6 +85,8 @@ let extra_hw5_program_tests = [
   ("hw5programs/length2.oat", "", "3");
   ("hw5programs/field_overlap.oat", "", "10");
   ("hw5programs/for_scope.oat", "", "200");
+  ("hw5programs/global_initializer_aliases.oat", "", "7:7:3:7:42:42:9:9:2:2:ok0");
+  ("hw5programs/tc_correct_global_fptr_scope.oat", "", "7");
 ]
 
 let submitted_complex_tests = [

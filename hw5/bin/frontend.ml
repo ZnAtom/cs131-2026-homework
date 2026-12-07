@@ -615,7 +615,12 @@ let cmp_function_ctxt (tc : TypeCtxt.t) (c:Ctxt.t) (p:Ast.prog) : Ctxt.t =
 *)
 let cmp_global_ctxt (tc : TypeCtxt.t) (c:Ctxt.t) (p:Ast.prog) : Ctxt.t =
   let gexp_ty c = function
-    | Id id -> fst (Ctxt.lookup id c)
+    | Id id ->
+        begin match fst (Ctxt.lookup id c) with
+        | Ptr (Fun _) as ty -> ty
+        | Ptr ty -> ty
+        | _ -> failwith "global initializer identifier has no value type"
+        end
     | CStruct (t, cs) -> Ptr (Namedt t)
     | CNull r -> cmp_ty tc (TNullRef r)
     | CBool b -> I1
@@ -669,12 +674,22 @@ let cmp_fdecl (tc : TypeCtxt.t) (c:Ctxt.t) (f:Ast.fdecl node) : Ll.fdecl * (Ll.g
 (* Compile a global initializer, returning the resulting LLVMlite global
    declaration, and a list of additional global declarations.
 *)
-let rec cmp_gexp c (tc : TypeCtxt.t) (e:Ast.exp node) : Ll.gdecl * (Ll.gid * Ll.gdecl) list =
+let rec cmp_gexp ?(globals=[]) c (tc : TypeCtxt.t) (e:Ast.exp node) : Ll.gdecl * (Ll.gid * Ll.gdecl) list =
   match e.elt with
   | CNull r -> (cmp_ty tc (TNullRef r), GNull), []
   | CBool b -> (I1, (if b then GInt 1L else GInt 0L)), []
   | CInt i  -> (I64, GInt i), []
-  | Id id   -> ((fst @@ Ctxt.lookup id c), GGid id), [] 
+  | Id id ->
+      (* Copy the earlier global's initial value, never its storage address.
+         Sharing a reference preserves the identity of its backing object. *)
+      begin match List.assoc_opt id globals with
+      | Some init -> init, []
+      | None ->
+          begin match Ctxt.lookup id c with
+          | (Ptr (Fun _) as ty), Gid fn -> (ty, GGid fn), []
+          | _ -> failwith "global initializer refers to an unavailable value"
+          end
+      end
 
   | CStr s ->
     let gid = gensym "str" in
@@ -686,7 +701,7 @@ let rec cmp_gexp c (tc : TypeCtxt.t) (e:Ast.exp node) : Ll.gdecl * (Ll.gid * Ll.
     let ll_u = cmp_ty tc u in 
     let elts, gs = List.fold_right
         (fun cst (elts, gs) ->
-           let gd, gs' = cmp_gexp_as c tc cst ll_u in
+           let gd, gs' = cmp_gexp_as ~globals c tc cst ll_u in
            gd::elts, gs' @ gs) cs ([], [])
     in
     let len = List.length cs in
@@ -703,7 +718,7 @@ let rec cmp_gexp c (tc : TypeCtxt.t) (e:Ast.exp node) : Ll.gdecl * (Ll.gid * Ll.
     let elts, gs = List.fold_right
         (fun f (elts, gs) ->
            let fexp = List.assoc f.fieldName cs in
-           let gd, gs' = cmp_gexp_as c tc fexp (cmp_ty tc f.ftyp) in
+           let gd, gs' = cmp_gexp_as ~globals c tc fexp (cmp_ty tc f.ftyp) in
            gd::elts, gs' @ gs) fs ([], [])
     in
     let gid = gensym "global_struct" in
@@ -712,8 +727,8 @@ let rec cmp_gexp c (tc : TypeCtxt.t) (e:Ast.exp node) : Ll.gdecl * (Ll.gid * Ll.
 
   | _ -> failwith "bad global initializer"
 
-and cmp_gexp_as c (tc : TypeCtxt.t) (e:Ast.exp node) (target_ty:Ll.ty) : Ll.gdecl * (Ll.gid * Ll.gdecl) list =
-  let (from_ty, gi), gs = cmp_gexp c tc e in
+and cmp_gexp_as ?(globals=[]) c (tc : TypeCtxt.t) (e:Ast.exp node) (target_ty:Ll.ty) : Ll.gdecl * (Ll.gid * Ll.gdecl) list =
+  let (from_ty, gi), gs = cmp_gexp ~globals c tc e in
   if from_ty = target_ty then (from_ty, gi), gs
   else
     match gi with
@@ -751,20 +766,28 @@ let cmp_prog (p:Ast.prog) : Ll.prog =
 
   (* build global variable context *)
   let c = cmp_global_ctxt tc fc p in
-  (* compile functions and global variables *)
-  let fdecls, gdecls = 
+  (* Resolve global constants in declaration order. Each value is compiled once,
+     so aliases of arrays/structs share their backing object. *)
+  let _, global_groups = List.fold_left (fun (globals, groups) -> function
+      | Ast.Gvdecl { elt = gd } ->
+          let init, extra = cmp_gexp ~globals fc tc gd.init in
+          (gd.name, init) :: globals, ((gd.name, init) :: extra) :: groups
+      | _ -> globals, groups
+    ) ([], []) p
+  in
+  let global_decls = List.concat (List.rev global_groups) in
+  (* Function-local literals may also contribute hoisted globals. *)
+  let fdecls, hoisted =
     List.fold_right (fun d (fs, gs) ->
         match d with
-        | Ast.Gvdecl { elt=gd } -> 
-           let ll_gd, gs' = cmp_gexp c tc gd.init in
-           (fs, (gd.name, ll_gd)::gs' @ gs)
         | Ast.Gfdecl fd ->
            let fdecl, gs' = cmp_fdecl tc c fd in
            (fd.elt.fname,fdecl)::fs, gs' @ gs
-        | Ast.Gtdecl _ ->
+        | Ast.Gvdecl _ | Ast.Gtdecl _ ->
             fs, gs
       ) p ([], [])
   in
+  let gdecls = global_decls @ hoisted in
   (* gather external declarations *)
   let edecls = internals @ builtins in
   { tdecls = tctxt_to_tdecls tc; gdecls; fdecls; edecls }
