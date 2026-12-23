@@ -1,0 +1,10 @@
+int program(int argc, string[] argv) {
+  var sum = 0;
+  for (var i = 0; i < 10000000; i = i + 1;) {
+    var x = i + argc;
+    var unused = x * 17;
+    sum = sum + ((x * 3 + 5) * 2 - x);
+  }
+  print_int(sum);
+  return 0;
+}
