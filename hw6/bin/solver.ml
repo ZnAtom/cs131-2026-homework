@@ -90,6 +90,16 @@ module Make (Fact : FACT) (Graph : DFA_GRAPH with type fact := Fact.t) =
   struct
 
     let solve (g:Graph.t) : Graph.t =
-      failwith "TODO HW6: Solver.solve unimplemented"
+      let open Graph in
+      let rec loop g pending =
+        match NodeS.choose_opt pending with
+        | None -> g
+        | Some n ->
+          let rest = NodeS.remove n pending in
+          let inputs = List.map (out g) (NodeS.elements (preds g n)) in
+          let value = flow g n (Fact.combine inputs) in
+          if Fact.compare value (out g n) = 0 then loop g rest
+          else loop (add_fact n value g) (NodeS.union rest (succs g n))
+      in loop g (nodes g)
   end
 

@@ -24,7 +24,13 @@ open Datastructures
 let dce_block (lb:uid -> Liveness.Fact.t) 
               (ab:uid -> Alias.fact)
               (b:Ll.block) : Ll.block =
-  failwith "Dce.dce_block unimplemented"
+  let keep (u,i) = match i with
+    | Call _ -> true
+    | Store (_,_,Id p) ->
+      UidS.mem p (lb u) || UidM.find_opt p (ab u) <> Some Alias.SymPtr.Unique
+    | Store _ -> true
+    | _ -> UidS.mem u (lb u)
+  in {b with insns = List.filter keep b.insns}
 
 (* Run DCE on all the blocks of a given control-flow-graph. *) 
 let run (lg:Liveness.Graph.t) (ag:Alias.Graph.t) (cfg:Cfg.t) : Cfg.t =

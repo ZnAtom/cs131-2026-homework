@@ -34,7 +34,18 @@ type fact = SymPtr.t UidM.t
 
  *)
 let insn_flow ((u,i):uid * insn) (d:fact) : fact =
-  failwith "Alias.insn_flow unimplemented"
+  let escape m = function Id x -> UidM.add x SymPtr.MayAlias m | _ -> m in
+  let result = UidM.add u SymPtr.MayAlias in
+  match i with
+  | Alloca _ -> UidM.add u SymPtr.Unique d
+  | Load (Ptr (Ptr _), _) -> result d
+  | Bitcast (_,x,_) | Gep (_,x,_) -> result (escape d x)
+  | Store (Ptr _,x,_) -> escape d x
+  | Call (t,_,args) ->
+    let m = List.fold_left (fun m -> function
+      | Ptr _,x -> escape m x | _ -> m) d args in
+    (match t with Ptr _ -> result m | _ -> m)
+  | _ -> d
 
 
 (* The flow function across terminators is trivial: they never change alias info *)
@@ -69,7 +80,12 @@ module Fact =
        meet of two SymPtr.t facts.
     *)
     let combine (ds:fact list) : fact =
-      failwith "Alias.Fact.combine not implemented"
+      let open SymPtr in
+      let join _ a b = Some (match a,b with
+        | MayAlias,_ | _,MayAlias -> MayAlias
+        | Unique,_ | _,Unique -> Unique
+        | _ -> UndefAlias) in
+      List.fold_left (UidM.union join) UidM.empty ds
   end
 
 (* instantiate the general framework ---------------------------------------- *)
